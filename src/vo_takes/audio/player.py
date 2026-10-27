@@ -16,6 +16,7 @@ from vo_takes.audio.devices import (
     playback_device_candidates,
 )
 from vo_takes.audio.routing import prepare_playback_buffer
+from vo_takes.audio.peaks import PeakTracker
 from vo_takes.platform import get_platform
 
 _POLL_INTERVAL_SECONDS = 0.02
@@ -32,18 +33,22 @@ class Player(QObject):
         self._playing = False
         self._generation = 0
         self._thread: threading.Thread | None = None
-        self._playback_peak = 0.0
+        self._playback_tracker = PeakTracker()
+        self._playback_channels = 1
 
     @property
     def is_playing(self) -> bool:
         with self._lock:
             return self._playing
 
-    def read_peak(self) -> float:
+    def read_peaks(self, channels: int | None = None) -> list[float]:
         with self._lock:
-            value = self._playback_peak
-            self._playback_peak = 0.0
-            return value
+            count = channels or self._playback_channels
+            return self._playback_tracker.read(count)
+
+    def read_peak(self) -> float:
+        values = self.read_peaks()
+        return max(values) if values else 0.0
 
     def play_async(self, path: Path, device_index: int | None = None) -> None:
         self._cancel_playback(emit_finished=False)
@@ -122,8 +127,10 @@ class Player(QObject):
         position = 0
         total_frames = len(buffer)
 
+        playback_channels = max(1, buffer.shape[1])
         with self._lock:
-            self._playback_peak = 0.0
+            self._playback_channels = playback_channels
+            self._playback_tracker.reset(playback_channels)
 
         def callback(outdata, frames, _time, status) -> None:
             nonlocal position
@@ -146,10 +153,12 @@ class Player(QObject):
                 outdata[:] = chunk
 
             if chunk.size:
-                peak = float(np.max(np.abs(chunk)))
+                if chunk.ndim == 1:
+                    levels = [float(np.max(np.abs(chunk)))]
+                else:
+                    levels = [float(value) for value in np.max(np.abs(chunk), axis=0)]
                 with self._lock:
-                    if peak > self._playback_peak:
-                        self._playback_peak = peak
+                    self._playback_tracker.observe(levels)
 
             position = end
             if position >= total_frames:

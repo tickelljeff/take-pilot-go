@@ -2,20 +2,19 @@
 
 from __future__ import annotations
 
-import threading
-
 import numpy as np
 import sounddevice as sd
 
-from vo_takes.audio.gain import apply_input_gain_peak
+from vo_takes.audio.gain import block_peak_levels
+from vo_takes.audio.peaks import PeakTracker
 from vo_takes.config import BLOCK_SIZE
 
 
 class LevelMonitor:
     def __init__(self) -> None:
         self._stream: sd.InputStream | None = None
-        self._lock = threading.Lock()
-        self._peak = 0.0
+        self._tracker = PeakTracker()
+        self._channels = 1
         self._active = False
 
     @property
@@ -30,11 +29,11 @@ class LevelMonitor:
         gain_db: float = 0,
     ) -> None:
         self.stop()
+        self._channels = max(1, channels)
+        self._tracker.reset(self._channels)
 
         def callback(indata: np.ndarray, _frames: int, _time, _status) -> None:
-            peak = apply_input_gain_peak(float(np.max(np.abs(indata))), gain_db)
-            with self._lock:
-                self._peak = peak
+            self._tracker.observe(block_peak_levels(indata, gain_db))
 
         self._stream = sd.InputStream(
             device=device_index,
@@ -55,11 +54,10 @@ class LevelMonitor:
             finally:
                 self._stream = None
         self._active = False
-        with self._lock:
-            self._peak = 0.0
+        self._tracker.reset(self._channels)
+
+    def read_peaks(self, channels: int | None = None) -> list[float]:
+        return self._tracker.read(channels or self._channels)
 
     def read_peak(self) -> float:
-        with self._lock:
-            value = self._peak
-            self._peak = 0.0
-            return value
+        return max(self.read_peaks()) if self._channels else 0.0

@@ -28,7 +28,7 @@ from vo_takes.core.constants import APP_NAME
 from vo_takes.audio.levels import LevelMonitor
 from vo_takes.audio.player import Player
 from vo_takes.audio.recorder import Recorder
-from vo_takes.config import Settings
+from vo_takes.config import Settings, normalize_channels
 from vo_takes.session.info import reset_session_identity
 from vo_takes.session.layout import parse_session_dir
 from vo_takes.session.manager import SessionManager, Take
@@ -94,6 +94,7 @@ class MainWindow(QWidget):
 
         header = QHBoxLayout()
         self.level_meter = LevelMeter()
+        self.level_meter.set_channel_count(normalize_channels(self.settings.recording_channels))
         header.addWidget(self.level_meter, stretch=1)
 
         button_column = QVBoxLayout()
@@ -355,6 +356,7 @@ class MainWindow(QWidget):
         self.session = SessionManager(self.settings)
         self._persist_settings()
 
+        self.level_meter.set_channel_count(normalize_channels(self.settings.recording_channels))
         self._refresh_take_list()
         self._update_session_label()
         self._start_monitoring()
@@ -646,12 +648,16 @@ class MainWindow(QWidget):
         self._start_monitoring()
 
     def _update_meter(self) -> None:
+        channels = normalize_channels(self.settings.recording_channels)
         if self.state == AppState.PLAYING and self.player.is_playing:
-            self.level_meter.set_level(self.player.read_peak())
+            peaks = self.player.read_peaks(channels)
         elif self.state == AppState.MONITORING and self.level_monitor.is_active:
-            self.level_meter.set_level(self.level_monitor.read_peak())
+            peaks = self.level_monitor.read_peaks(channels)
         elif self.state == AppState.RECORDING and self.recorder.is_recording:
-            self.level_meter.set_level(self.recorder.read_peak())
+            peaks = self.recorder.read_peaks(channels)
+        else:
+            peaks = [0.0] * channels
+        self.level_meter.set_peaks(peaks)
 
     def _update_timer_label(self) -> None:
         if self.state == AppState.RECORDING and self._elapsed.isValid():

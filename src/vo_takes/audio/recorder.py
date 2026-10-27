@@ -8,7 +8,8 @@ from typing import Callable
 import numpy as np
 import sounddevice as sd
 
-from vo_takes.audio.gain import apply_input_gain
+from vo_takes.audio.gain import apply_input_gain, block_peak_levels
+from vo_takes.audio.peaks import PeakTracker
 from vo_takes.config import BLOCK_SIZE
 
 
@@ -19,7 +20,7 @@ class Recorder:
         self._lock = threading.Lock()
         self._recording = False
         self._channels = 1
-        self._peak = 0.0
+        self._tracker = PeakTracker()
 
     @property
     def is_recording(self) -> bool:
@@ -39,16 +40,14 @@ class Recorder:
 
             self._blocks = []
             self._channels = channels
-            self._peak = 0.0
+            self._tracker.reset(max(1, channels))
 
             def callback(indata: np.ndarray, _frames: int, _time, status) -> None:
                 if status:
                     pass
                 block = apply_input_gain(indata, gain_db)
-                peak = float(np.max(np.abs(block)))
                 self._blocks.append(block)
-                with self._lock:
-                    self._peak = max(self._peak, peak)
+                self._tracker.observe(block_peak_levels(indata, gain_db))
 
             try:
                 self._stream = sd.InputStream(
@@ -68,11 +67,12 @@ class Recorder:
                     on_error(exc)
                 raise
 
+    def read_peaks(self, channels: int | None = None) -> list[float]:
+        return self._tracker.read(channels or self._channels)
+
     def read_peak(self) -> float:
-        with self._lock:
-            value = self._peak
-            self._peak = 0.0
-            return value
+        values = self.read_peaks()
+        return max(values) if values else 0.0
 
     def stop(self) -> np.ndarray:
         with self._lock:
