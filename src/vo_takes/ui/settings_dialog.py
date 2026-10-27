@@ -38,15 +38,20 @@ from vo_takes.audio.devices import (
 from vo_takes.audio.recorder import Recorder
 from vo_takes.config import (
     BIT_DEPTH_OPTIONS,
+    DEFAULT_CLIENT_NAME,
+    DEFAULT_PROJECT_NAME,
     GAIN_OPTIONS_DB,
     SAMPLE_RATE_OPTIONS,
     Settings,
+    filename_preview,
     normalize_bit_depth,
     normalize_channels,
     normalize_input_gain_db,
     normalize_sample_rate,
-    sanitize_project_name,
+    sanitize_client_name,
+    sanitize_folder_name,
 )
+from vo_takes.session.layout import session_date_str
 
 
 class SettingsDialog(QDialog):
@@ -194,11 +199,18 @@ class SettingsDialog(QDialog):
         browse_btn = QPushButton("Browse…")
         browse_btn.clicked.connect(self._browse_save_folder)
         folder_row.addWidget(browse_btn)
-        form.addRow("Save Folder:", folder_row)
+        form.addRow("Recordings Root Folder:", folder_row)
+
+        self.client_name_edit = QLineEdit()
+        form.addRow("Client:", self.client_name_edit)
 
         self.project_name_edit = QLineEdit()
         self.project_name_edit.textChanged.connect(self._update_filename_preview)
-        form.addRow("Project Name:", self.project_name_edit)
+        form.addRow("Project:", self.project_name_edit)
+
+        self.session_date_label = QLabel()
+        self.session_date_label.setObjectName("sessionLabel")
+        form.addRow("Session:", self.session_date_label)
 
         self.filename_preview_label = QLabel()
         self.filename_preview_label.setObjectName("sessionLabel")
@@ -242,7 +254,7 @@ class SettingsDialog(QDialog):
         self.remember_project_check = QCheckBox("Remember last project")
         form.addRow("", self.remember_project_check)
 
-        self.open_folder_check = QCheckBox("Open Current Save Folder on Exit")
+        self.open_folder_check = QCheckBox("Open Recordings Root Folder on Exit")
         form.addRow("", self.open_folder_check)
 
         self.confirm_overwrite_check = QCheckBox("Confirm before overwriting files")
@@ -263,7 +275,10 @@ class SettingsDialog(QDialog):
         self._set_combo_data(self.gain_combo, normalize_input_gain_db(self._draft.input_gain_db))
 
         self.save_folder_edit.setText(str(Path(self._draft.output_root).expanduser()))
+        self.client_name_edit.setText(self._draft.client_name)
         self.project_name_edit.setText(self._draft.project_name)
+        session_date = self._draft.session_date or session_date_str()
+        self.session_date_label.setText(f"{session_date}  (automatic)")
         self.auto_increment_check.setChecked(self._draft.auto_increment_filenames)
 
         if self._draft.max_recording_seconds > 0:
@@ -322,19 +337,31 @@ class SettingsDialog(QDialog):
         self.max_length_spin.setEnabled(user_defined)
 
     def _update_filename_preview(self) -> None:
-        project_name = sanitize_project_name(self.project_name_edit.text())
+        project_name = sanitize_folder_name(
+            self.project_name_edit.text(),
+            DEFAULT_PROJECT_NAME,
+        )
         auto_increment = self.auto_increment_check.isChecked()
         preview = replace(
             self._draft,
             project_name=project_name,
             auto_increment_filenames=auto_increment,
-        ).preview_filename()
-        self.filename_preview_label.setText(preview)
+        )
+        self.filename_preview_label.setText(
+            filename_preview(
+                project_name,
+                auto_increment,
+            )
+        )
 
     def _browse_save_folder(self) -> None:
         current = Path(self.save_folder_edit.text()).expanduser()
         start = str(current if current.exists() else Path.home())
-        folder = QFileDialog.getExistingDirectory(self, "Select Save Folder", start)
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Select Recordings Root Folder",
+            start,
+        )
         if folder:
             self.save_folder_edit.setText(folder)
 
@@ -384,12 +411,20 @@ class SettingsDialog(QDialog):
     def _accept(self) -> None:
         save_folder = self.save_folder_edit.text().strip()
         if not save_folder:
-            QMessageBox.warning(self, "Settings", "Save folder cannot be empty.")
+            QMessageBox.warning(self, "Settings", "Recordings root folder cannot be empty.")
             return
 
-        project_name = sanitize_project_name(self.project_name_edit.text())
+        client_name = sanitize_client_name(self.client_name_edit.text())
+        if not client_name:
+            QMessageBox.warning(self, "Settings", "Client cannot be empty.")
+            return
+
+        project_name = sanitize_folder_name(
+            self.project_name_edit.text(),
+            DEFAULT_PROJECT_NAME,
+        )
         if not project_name:
-            QMessageBox.warning(self, "Settings", "Project name cannot be empty.")
+            QMessageBox.warning(self, "Settings", "Project cannot be empty.")
             return
 
         max_seconds = (
@@ -406,6 +441,7 @@ class SettingsDialog(QDialog):
             bit_depth=normalize_bit_depth(self.bit_depth_combo.currentData()),
             input_gain_db=normalize_input_gain_db(self.gain_combo.currentData()),
             output_root=str(Path(save_folder).expanduser()),
+            client_name=client_name,
             project_name=project_name,
             auto_increment_filenames=self.auto_increment_check.isChecked(),
             max_recording_seconds=max_seconds,

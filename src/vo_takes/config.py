@@ -11,8 +11,9 @@ from pathlib import Path
 CONFIG_DIR = Path.home() / ".config" / "quick-takes-go"
 CONFIG_PATH = CONFIG_DIR / "settings.json"
 AUTOSTART_PATH = Path.home() / ".config" / "autostart" / "quick-takes-go.desktop"
-DEFAULT_OUTPUT_ROOT = Path.home() / "Documents" / "OneClick Recordings"
+DEFAULT_OUTPUT_ROOT = Path.home() / "Recordings" / "vo-quick-takes"
 DEFAULT_PROJECT_NAME = "Recording"
+DEFAULT_CLIENT_NAME = "Default Client"
 SAMPLE_RATE = 48000
 BIT_DEPTH = 24
 BLOCK_SIZE = 1024
@@ -71,6 +72,15 @@ def normalize_channels(value: int | float | None) -> int:
     return 1
 
 
+def sanitize_folder_name(value: str | None, default: str) -> str:
+    """Sanitize a human-readable folder segment; spaces are preserved."""
+    if not value or not value.strip():
+        return default
+    cleaned = re.sub(r'[<>:"/\\|?*]+', "", value.strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return cleaned or default
+
+
 def sanitize_project_name(value: str | None) -> str:
     if not value or not value.strip():
         return DEFAULT_PROJECT_NAME
@@ -79,15 +89,18 @@ def sanitize_project_name(value: str | None) -> str:
     return cleaned or DEFAULT_PROJECT_NAME
 
 
+def sanitize_client_name(value: str | None) -> str:
+    return sanitize_folder_name(value, DEFAULT_CLIENT_NAME)
+
+
 def filename_preview(
     project_name: str,
     auto_increment: bool,
     number: int = 1,
 ) -> str:
-    prefix = sanitize_project_name(project_name)
-    if auto_increment:
-        return f"{prefix}_{number:03d}.wav"
-    return f"{prefix}.wav"
+    from vo_takes.session.filenames import take_filename
+
+    return take_filename(project_name, number, auto_increment=auto_increment)
 
 
 @dataclass
@@ -101,6 +114,7 @@ class Settings:
 
     # Recording
     output_root: str = str(DEFAULT_OUTPUT_ROOT)
+    client_name: str = DEFAULT_CLIENT_NAME
     project_name: str = DEFAULT_PROJECT_NAME
     auto_increment_filenames: bool = True
     max_recording_seconds: int = 0
@@ -116,6 +130,8 @@ class Settings:
     show_logo_on_startup: bool = True
 
     # Session state
+    session_date: str | None = None
+    session_pinned: bool = False
     last_session_dir: str | None = None
 
     @classmethod
@@ -131,7 +147,11 @@ class Settings:
                 bit_depth=normalize_bit_depth(data.get("bit_depth")),
                 input_gain_db=normalize_input_gain_db(data.get("input_gain_db")),
                 output_root=data.get("output_root", str(DEFAULT_OUTPUT_ROOT)),
-                project_name=sanitize_project_name(data.get("project_name")),
+                client_name=sanitize_client_name(data.get("client_name")),
+                project_name=sanitize_folder_name(
+                    data.get("project_name"),
+                    DEFAULT_PROJECT_NAME,
+                ),
                 auto_increment_filenames=bool(data.get("auto_increment_filenames", True)),
                 max_recording_seconds=max(0, int(data.get("max_recording_seconds", 0) or 0)),
                 playback_device_index=data.get("playback_device_index"),
@@ -145,6 +165,8 @@ class Settings:
                 ),
                 confirm_before_overwrite=bool(data.get("confirm_before_overwrite", True)),
                 show_logo_on_startup=bool(data.get("show_logo_on_startup", True)),
+                session_date=data.get("session_date"),
+                session_pinned=bool(data.get("session_pinned", False)),
                 last_session_dir=data.get("last_session_dir"),
             )
         except (json.JSONDecodeError, OSError, TypeError, ValueError):
@@ -159,7 +181,11 @@ class Settings:
         self._sync_autostart()
 
     def preview_filename(self, number: int = 1) -> str:
-        return filename_preview(self.project_name, self.auto_increment_filenames, number)
+        return filename_preview(
+            self.project_name,
+            self.auto_increment_filenames,
+            number,
+        )
 
     def _sync_autostart(self) -> None:
         from vo_takes.ui.app_icon import bundled_icon_path

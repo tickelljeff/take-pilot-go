@@ -29,6 +29,8 @@ from vo_takes.audio.levels import LevelMonitor
 from vo_takes.audio.player import Player
 from vo_takes.audio.recorder import Recorder
 from vo_takes.config import Settings
+from vo_takes.session.info import reset_session_identity
+from vo_takes.session.layout import parse_session_dir
 from vo_takes.session.manager import SessionManager, Take
 from vo_takes.ui.app_icon import app_icon
 from vo_takes.ui.settings_dialog import SettingsDialog
@@ -95,7 +97,7 @@ class MainWindow(QWidget):
         button_column = QVBoxLayout()
         button_column.setSpacing(6)
         self.settings_button = QPushButton("Settings")
-        self.open_save_folder_button = QPushButton("Open Save Folder")
+        self.open_save_folder_button = QPushButton("Open Root Folder")
         self.load_previous_takes_button = QPushButton("Load Previous Takes")
         for button in (
             self.settings_button,
@@ -241,7 +243,7 @@ class MainWindow(QWidget):
         try:
             subprocess.Popen(["xdg-open", str(folder)])
         except OSError as exc:
-            self._show_error(f"Could not open save folder: {exc}")
+            self._show_error(f"Could not open recordings root folder: {exc}")
 
     def _load_previous_takes(self) -> None:
         if self.state == AppState.RECORDING:
@@ -276,8 +278,11 @@ class MainWindow(QWidget):
         self._update_session_label()
 
     def _update_session_label(self) -> None:
+        info = self.session.session_info
         self.session_label.setText(
-            f"Save folder: {self.session.output_root}\n"
+            f"Client: {info.client}\n"
+            f"Project: {info.project}\n"
+            f"Session: {info.session_date}\n"
             f"Next file: {self.session.next_save_path().name}"
         )
 
@@ -301,10 +306,23 @@ class MainWindow(QWidget):
         self._stop_monitoring()
 
         new_output_root = Path(self.settings.output_root).expanduser()
-        output_root_changed = str(new_output_root) != str(self.session.output_root)
+        output_root_changed = str(new_output_root) != str(self.session.recordings_root)
 
-        if output_root_changed:
-            self.settings.last_session_dir = None
+        parsed = parse_session_dir(self.session.session_path, self.session.recordings_root)
+        identity_changed = False
+        if parsed is not None:
+            identity_changed = (
+                parsed.client != self.settings.client_name
+                or parsed.project != self.settings.project_name
+            )
+        else:
+            identity_changed = (
+                self.settings.client_name != self.session.session_info.client
+                or self.settings.project_name != self.session.session_info.project
+            )
+
+        if output_root_changed or identity_changed:
+            reset_session_identity(self.settings)
 
         if not self.settings.remember_last_project:
             self.settings.last_session_dir = None
