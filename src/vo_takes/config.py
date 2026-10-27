@@ -111,7 +111,7 @@ class Settings:
     # General
     launch_on_startup: bool = True
     remember_last_project: bool = True
-    open_save_folder_on_launch: bool = True
+    open_save_folder_on_exit: bool = True
     confirm_before_overwrite: bool = True
     show_logo_on_startup: bool = True
 
@@ -137,7 +137,12 @@ class Settings:
                 playback_device_index=data.get("playback_device_index"),
                 launch_on_startup=bool(data.get("launch_on_startup", True)),
                 remember_last_project=bool(data.get("remember_last_project", True)),
-                open_save_folder_on_launch=bool(data.get("open_save_folder_on_launch", True)),
+                open_save_folder_on_exit=bool(
+                    data.get(
+                        "open_save_folder_on_exit",
+                        data.get("open_save_folder_on_launch", True),
+                    )
+                ),
                 confirm_before_overwrite=bool(data.get("confirm_before_overwrite", True)),
                 show_logo_on_startup=bool(data.get("show_logo_on_startup", True)),
                 last_session_dir=data.get("last_session_dir"),

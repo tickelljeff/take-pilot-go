@@ -31,9 +31,7 @@ def run() -> int:
     def open_main_window() -> None:
         nonlocal main_window
         main_window = MainWindow(settings)
-        main_window.show()
-        main_window.raise_()
-        main_window.activateWindow()
+        main_window.show_maximized()
 
     if splash is not None:
         def reveal_main_window() -> None:

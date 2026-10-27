@@ -242,7 +242,7 @@ class SettingsDialog(QDialog):
         self.remember_project_check = QCheckBox("Remember last project")
         form.addRow("", self.remember_project_check)
 
-        self.open_folder_check = QCheckBox("Open last save folder on launch")
+        self.open_folder_check = QCheckBox("Open Current Save Folder on Exit")
         form.addRow("", self.open_folder_check)
 
         self.confirm_overwrite_check = QCheckBox("Confirm before overwriting files")
@@ -275,7 +275,7 @@ class SettingsDialog(QDialog):
 
         self.launch_startup_check.setChecked(self._draft.launch_on_startup)
         self.remember_project_check.setChecked(self._draft.remember_last_project)
-        self.open_folder_check.setChecked(self._draft.open_save_folder_on_launch)
+        self.open_folder_check.setChecked(self._draft.open_save_folder_on_exit)
         self.confirm_overwrite_check.setChecked(self._draft.confirm_before_overwrite)
         self.show_logo_check.setChecked(self._draft.show_logo_on_startup)
 
@@ -412,7 +412,7 @@ class SettingsDialog(QDialog):
             playback_device_index=self.output_device_combo.currentData(),
             launch_on_startup=self.launch_startup_check.isChecked(),
             remember_last_project=self.remember_project_check.isChecked(),
-            open_save_folder_on_launch=self.open_folder_check.isChecked(),
+            open_save_folder_on_exit=self.open_folder_check.isChecked(),
             confirm_before_overwrite=self.confirm_overwrite_check.isChecked(),
             show_logo_on_startup=self.show_logo_check.isChecked(),
         )

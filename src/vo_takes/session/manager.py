@@ -72,6 +72,25 @@ class SessionManager:
         self.settings.save()
         return session_dir
 
+    def load_session(self, session_dir: Path) -> int:
+        folder = session_dir.expanduser().resolve()
+        if not folder.is_dir():
+            raise ValueError("Session folder does not exist.")
+
+        wav_count = len(list(folder.glob("*.wav")))
+        if wav_count == 0:
+            raise ValueError("No takes found in this folder.")
+
+        self.session_dir = folder
+        if not self._is_under_output_root(folder):
+            self.output_root = folder.parent
+            self.settings.output_root = str(self.output_root)
+
+        self._next_number = self._scan_next_number()
+        self.settings.last_session_dir = str(folder)
+        self.settings.save()
+        return wav_count
+
     def reset_session(self) -> None:
         self.session_dir = self._create_session_dir()
         self._next_number = self._scan_next_number()
@@ -137,17 +156,21 @@ class SessionManager:
 
     def list_takes(self) -> list[Take]:
         takes: list[Take] = []
-        pattern = self._take_pattern()
         for path in sorted(self.session_dir.glob("*.wav")):
-            match = pattern.match(path.name)
-            if match:
-                number = int(match.group(1)) if match.groups() else None
-                takes.append(Take(path=path, name=path.name, number=number))
+            number = self._number_from_filename(path.name)
+            takes.append(Take(path=path, name=path.name, number=number))
         return sorted(
             takes,
             key=lambda take: (take.number if take.number is not None else 0, take.name),
             reverse=True,
         )
+
+    @staticmethod
+    def _number_from_filename(name: str) -> int | None:
+        match = re.search(r"_(\d{3})\.wav$", name, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+        return None
 
     def delete_take(self, take: Take) -> None:
         if take.path.exists():

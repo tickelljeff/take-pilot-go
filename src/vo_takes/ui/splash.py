@@ -85,6 +85,9 @@ def show_startup_splash(app: QApplication) -> StartupSplash | None:
 
 def finish_startup_splash(splash: StartupSplash, main_window: QWidget) -> None:
     splash.close()
-    main_window.show()
-    main_window.raise_()
-    main_window.activateWindow()
+    if hasattr(main_window, "show_maximized"):
+        main_window.show_maximized()
+    else:
+        main_window.show()
+        main_window.raise_()
+        main_window.activateWindow()

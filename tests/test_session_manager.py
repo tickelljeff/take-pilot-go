@@ -7,6 +7,9 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
+import soundfile as sf
+
 from vo_takes.config import Settings
 from vo_takes.session.manager import SessionManager
 
@@ -46,6 +49,29 @@ class SessionManagerTests(unittest.TestCase):
             )
             session = SessionManager(settings)
             self.assertEqual(session.session_path, existing_session)
+
+
+    def test_load_session_lists_all_wav_files(self) -> None:
+        with tempfile.TemporaryDirectory() as output_root:
+            session_dir = Path(output_root) / "2026-08-09_1200"
+            session_dir.mkdir()
+            sf.write(
+                session_dir / "Recording_001.wav",
+                np.zeros((4800, 1), dtype=np.float32),
+                48000,
+            )
+            sf.write(
+                session_dir / "Other_Take.wav",
+                np.zeros((4800, 1), dtype=np.float32),
+                48000,
+            )
+
+            settings = Settings(output_root=output_root)
+            session = SessionManager(settings)
+            session.load_session(session_dir)
+
+            names = {take.name for take in session.list_takes()}
+            self.assertEqual(names, {"Other_Take.wav", "Recording_001.wav"})
 
 
 if __name__ == "__main__":

@@ -40,7 +40,7 @@ def main() -> int:
     from vo_takes.ui.main_window import AppState, MainWindow
 
     settings = Settings.load()
-    settings.open_save_folder_on_launch = False
+    settings.open_save_folder_on_exit = False
     settings.confirm_before_overwrite = False
     window = MainWindow(settings)
     window.show()

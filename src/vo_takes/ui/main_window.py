@@ -6,13 +6,19 @@ import subprocess
 from enum import Enum, auto
 from pathlib import Path
 
-from PySide6.QtCore import QElapsedTimer, Qt, QTimer
+from PySide6.QtCore import QElapsedTimer, QEvent, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
+    QFileDialog,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -48,6 +54,7 @@ class MainWindow(QWidget):
 
         self._elapsed = QElapsedTimer()
         self._takes_by_path: dict[str, Take] = {}
+        self._playing_path: Path | None = None
 
         self.setWindowTitle(APP_NAME)
         icon = app_icon()
@@ -57,10 +64,10 @@ class MainWindow(QWidget):
         self._build_ui()
         self._wire_signals()
         self._wire_shortcuts()
+        QApplication.instance().installEventFilter(self)
         self._refresh_take_list()
         self._update_session_label()
         self._start_monitoring()
-        self._open_save_folder_if_needed()
 
         self._meter_timer = QTimer(self)
         self._meter_timer.setInterval(33)
@@ -71,16 +78,36 @@ class MainWindow(QWidget):
         self._timer.setInterval(200)
         self._timer.timeout.connect(self._update_timer_label)
 
+    def show_maximized(self) -> None:
+        self.showMaximized()
+        self.raise_()
+        self.activateWindow()
+
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
 
         header = QHBoxLayout()
-        header.addWidget(QLabel("Level:"))
+        self.level_label = QLabel("Level:")
+        header.addWidget(self.level_label)
         self.level_meter = LevelMeter()
         header.addWidget(self.level_meter, stretch=1)
+
+        button_column = QVBoxLayout()
+        button_column.setSpacing(6)
         self.settings_button = QPushButton("Settings")
-        self.settings_button.setFixedWidth(90)
-        header.addWidget(self.settings_button)
+        self.open_save_folder_button = QPushButton("Open Save Folder")
+        self.load_previous_takes_button = QPushButton("Load Previous Takes")
+        for button in (
+            self.settings_button,
+            self.open_save_folder_button,
+            self.load_previous_takes_button,
+        ):
+            button.setFixedSize(170, 30)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        button_column.addWidget(self.settings_button)
+        button_column.addWidget(self.open_save_folder_button)
+        button_column.addWidget(self.load_previous_takes_button)
+        header.addLayout(button_column)
         layout.addLayout(header)
 
         center = QVBoxLayout()
@@ -99,16 +126,19 @@ class MainWindow(QWidget):
         layout.addWidget(self.session_label)
 
         self.take_list = TakeListWidget()
+        self.take_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         layout.addWidget(self.take_list, stretch=1)
 
         hint = QLabel(
-            "Space: record/stop  •  Enter: play  •  Delete: remove  •  Esc: stop playback"
+            "Space: record/stop  •  Enter: play/stop  •  Delete: remove  •  Esc: stop playback"
         )
         hint.setObjectName("hintLabel")
         layout.addWidget(hint)
 
     def _wire_signals(self) -> None:
         self.settings_button.clicked.connect(self._open_settings)
+        self.open_save_folder_button.clicked.connect(self._open_save_folder)
+        self.load_previous_takes_button.clicked.connect(self._load_previous_takes)
         self.record_button.clicked.connect(self._toggle_recording)
         self.take_list.itemDoubleClicked.connect(lambda _item: self._play_selected())
         self.take_list.play_requested.connect(self._play_take_path)
@@ -119,32 +149,74 @@ class MainWindow(QWidget):
         self.player.error.connect(self._show_error)
 
     def _wire_shortcuts(self) -> None:
-        context = Qt.ShortcutContext.WindowShortcut
-
         space = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
-        space.setContext(context)
+        space.setContext(Qt.ShortcutContext.WindowShortcut)
         space.activated.connect(self._toggle_recording)
 
-        enter = QShortcut(QKeySequence(Qt.Key.Key_Return), self)
-        enter.setContext(context)
-        enter.activated.connect(self._play_selected)
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() != QEvent.Type.KeyPress:
+            return False
 
-        delete = QShortcut(QKeySequence(Qt.Key.Key_Delete), self)
-        delete.setContext(context)
-        delete.activated.connect(self._delete_selected)
+        if QApplication.activeModalWidget() is not None:
+            return False
 
-        esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
-        esc.setContext(context)
-        esc.activated.connect(self._stop_playback)
+        if not isinstance(obj, QWidget) or not self.isVisible():
+            return False
 
-    def _delete_selected(self) -> None:
+        if obj is not self and not self.isAncestorOf(obj):
+            return False
+
+        if self._text_input_has_focus():
+            return False
+
+        if event.modifiers() != Qt.KeyboardModifier.NoModifier:
+            return False
+
+        key = event.key()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            return self._handle_enter_key()
+        if key == Qt.Key.Key_Delete:
+            return self._handle_delete_key()
+        if key == Qt.Key.Key_Escape:
+            return self._handle_escape_key()
+
+        return False
+
+    def _text_input_has_focus(self) -> bool:
+        focus = QApplication.focusWidget()
+        if focus is None:
+            return False
+        if isinstance(focus, (QLineEdit, QPlainTextEdit, QSpinBox)):
+            return True
+        return isinstance(focus, QComboBox) and focus.isEditable()
+
+    def _handle_enter_key(self) -> bool:
+        if self.state == AppState.RECORDING:
+            return True
         path = self.take_list.selected_path()
-        if path is not None:
-            self._delete_take_path(path)
+        if path is None:
+            return True
+        if self._playing_path == path and self.player.is_playing:
+            self.player.stop()
+        else:
+            self._play_take_path(path)
+        return True
 
-    def _stop_playback(self) -> None:
+    def _handle_delete_key(self) -> bool:
+        if self.state == AppState.RECORDING:
+            return True
+        path = self.take_list.selected_path()
+        if path is None:
+            return True
+        self._delete_take_path(path)
+        return True
+
+    def _handle_escape_key(self) -> bool:
+        if self.state == AppState.RECORDING:
+            return False
         if self.player.is_playing:
             self.player.stop()
+        return True
 
     def _recording_device_index(self) -> int:
         return resolve_device_index(self.settings.device_index)
@@ -155,16 +227,53 @@ class MainWindow(QWidget):
             recording_device_index=self._recording_device_index(),
         )
 
-    def _open_save_folder_if_needed(self) -> None:
-        if not self.settings.open_save_folder_on_launch:
+    def _reset_meter(self) -> None:
+        self.level_meter.reset_level()
+
+    def _open_save_folder_on_exit_if_needed(self) -> None:
+        if not self.settings.open_save_folder_on_exit:
             return
-        folder = self.session.session_path
-        if not folder.exists():
-            return
+        self._open_save_folder()
+
+    def _open_save_folder(self) -> None:
+        folder = self.session.output_root
+        folder.mkdir(parents=True, exist_ok=True)
         try:
             subprocess.Popen(["xdg-open", str(folder)])
-        except OSError:
-            pass
+        except OSError as exc:
+            self._show_error(f"Could not open save folder: {exc}")
+
+    def _load_previous_takes(self) -> None:
+        if self.state == AppState.RECORDING:
+            self._show_error("Stop recording before loading takes.")
+            return
+        if self.state == AppState.PLAYING:
+            self._show_error("Stop playback before loading takes.")
+            return
+
+        start_dir = str(self.session.output_root)
+        if self.session.session_path.is_dir():
+            start_dir = str(self.session.session_path)
+
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Load Previous Takes",
+            start_dir,
+        )
+        if not folder:
+            return
+
+        try:
+            self.session.load_session(Path(folder))
+        except ValueError as exc:
+            self._show_error(str(exc))
+            return
+        except Exception as exc:
+            self._show_error(f"Could not load takes: {exc}")
+            return
+
+        self._refresh_take_list()
+        self._update_session_label()
 
     def _update_session_label(self) -> None:
         self.session_label.setText(
@@ -312,6 +421,8 @@ class MainWindow(QWidget):
         takes = self.session.list_takes()
         self._takes_by_path = {str(take.path): take for take in takes}
         self.take_list.set_takes(takes)
+        if self._playing_path is not None and self.player.is_playing:
+            self.take_list.set_playing_path(self._playing_path)
 
         if select_path is not None:
             for row in range(self.take_list.count()):
@@ -335,9 +446,13 @@ class MainWindow(QWidget):
             self._refresh_take_list()
             return
 
-        if self.player.is_playing:
+        if self._playing_path == path and self.player.is_playing:
             self.player.stop()
+            return
 
+        self._playing_path = path
+        self.take_list.set_playing_path(path)
+        self._reset_meter()
         self._stop_monitoring()
         self.state = AppState.PLAYING
         self.record_button.setEnabled(False)
@@ -345,6 +460,8 @@ class MainWindow(QWidget):
         try:
             self.player.play_async(path, device_index=self._playback_device_index())
         except Exception as exc:
+            self._playing_path = None
+            self.take_list.set_playing_path(None)
             self.state = AppState.MONITORING
             self.record_button.setEnabled(True)
             self.settings_button.setEnabled(True)
@@ -354,9 +471,13 @@ class MainWindow(QWidget):
     def _stop_take_path(self, path: Path) -> None:
         if not self.player.is_playing:
             return
+        if self._playing_path != path:
+            return
         self.player.stop()
 
     def _delete_take_path(self, path: Path) -> None:
+        if self.state == AppState.RECORDING:
+            return
         take = self._takes_by_path.get(str(path))
         if take is None:
             return
@@ -383,19 +504,28 @@ class MainWindow(QWidget):
         self._refresh_take_list()
 
     def _on_playback_started(self) -> None:
+        self._reset_meter()
         self.state = AppState.PLAYING
         self.record_button.setEnabled(False)
         self.settings_button.setEnabled(False)
+        if self._playing_path is not None:
+            self.take_list.set_playing_path(self._playing_path)
 
     def _on_playback_finished(self) -> None:
+        self._playing_path = None
+        self.take_list.set_playing_path(None)
         self.state = AppState.MONITORING
         self.record_button.setEnabled(True)
         self.settings_button.setEnabled(True)
         self._start_monitoring()
 
     def _update_meter(self) -> None:
+        if self.state == AppState.PLAYING:
+            return
         if self.state == AppState.MONITORING and self.level_monitor.is_active:
             self.level_meter.set_level(self.level_monitor.read_peak())
+        elif self.state == AppState.RECORDING and self.recorder.is_recording:
+            self.level_meter.set_level(self.recorder.read_peak())
 
     def _update_timer_label(self) -> None:
         if self.state == AppState.RECORDING and self._elapsed.isValid():
@@ -414,6 +544,7 @@ class MainWindow(QWidget):
         QMessageBox.critical(self, APP_NAME, message)
 
     def closeEvent(self, event) -> None:
+        QApplication.instance().removeEventFilter(self)
         if self.recorder.is_recording:
             try:
                 self.recorder.stop()
@@ -424,4 +555,5 @@ class MainWindow(QWidget):
         self._stop_monitoring()
         self.settings.last_session_dir = str(self.session.session_path)
         self.settings.save()
+        self._open_save_folder_on_exit_if_needed()
         super().closeEvent(event)

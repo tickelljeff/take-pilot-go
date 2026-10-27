@@ -1,4 +1,4 @@
-"""Background audio capture."""
+"""Non-blocking audio capture."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ class Recorder:
         self._lock = threading.Lock()
         self._recording = False
         self._channels = 1
+        self._peak = 0.0
 
     @property
     def is_recording(self) -> bool:
@@ -38,11 +39,16 @@ class Recorder:
 
             self._blocks = []
             self._channels = channels
+            self._peak = 0.0
 
             def callback(indata: np.ndarray, _frames: int, _time, status) -> None:
                 if status:
                     pass
-                self._blocks.append(apply_input_gain(indata, gain_db))
+                block = apply_input_gain(indata, gain_db)
+                peak = float(np.max(np.abs(block)))
+                self._blocks.append(block)
+                with self._lock:
+                    self._peak = max(self._peak, peak)
 
             try:
                 self._stream = sd.InputStream(
@@ -61,6 +67,12 @@ class Recorder:
                 if on_error:
                     on_error(exc)
                 raise
+
+    def read_peak(self) -> float:
+        with self._lock:
+            value = self._peak
+            self._peak = 0.0
+            return value
 
     def stop(self) -> np.ndarray:
         with self._lock:
