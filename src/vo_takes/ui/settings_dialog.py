@@ -1,0 +1,350 @@
+"""Settings dialog."""
+
+from __future__ import annotations
+
+import copy
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from vo_takes.audio.devices import (
+    list_input_devices,
+    list_output_devices,
+    resolve_device_index,
+    resolve_output_device_index,
+)
+from vo_takes.audio.recorder import Recorder
+from vo_takes.config import (
+    BIT_DEPTH_OPTIONS,
+    GAIN_OPTIONS_DB,
+    SAMPLE_RATE_OPTIONS,
+    Settings,
+    normalize_bit_depth,
+    normalize_channels,
+    normalize_input_gain_db,
+    normalize_sample_rate,
+    sanitize_project_name,
+)
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Settings")
+        self.setMinimumWidth(520)
+        self._original = settings
+        self._draft = copy.deepcopy(settings)
+        self._build_ui()
+        self._load_values()
+
+    def result_settings(self) -> Settings:
+        return self._draft
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        container = QWidget()
+        layout = QVBoxLayout(container)
+
+        layout.addWidget(self._build_audio_group())
+        layout.addWidget(self._build_recording_group())
+        layout.addWidget(self._build_playback_group())
+        layout.addWidget(self._build_general_group())
+        layout.addStretch()
+
+        scroll.setWidget(container)
+        root.addWidget(scroll)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
+
+    def _build_audio_group(self) -> QGroupBox:
+        group = QGroupBox("Audio")
+        form = QFormLayout(group)
+
+        self.input_device_combo = QComboBox()
+        form.addRow("Recording Device:", self.input_device_combo)
+
+        self.channel_combo = QComboBox()
+        self.channel_combo.addItem("Mono", 1)
+        self.channel_combo.addItem("Stereo", 2)
+        form.addRow("Recording Channel:", self.channel_combo)
+
+        self.sample_rate_combo = QComboBox()
+        for rate in SAMPLE_RATE_OPTIONS:
+            self.sample_rate_combo.addItem(f"{rate} Hz", rate)
+        form.addRow("Sample Rate:", self.sample_rate_combo)
+
+        self.bit_depth_combo = QComboBox()
+        for depth in BIT_DEPTH_OPTIONS:
+            self.bit_depth_combo.addItem(f"{depth}-bit", depth)
+        form.addRow("Bit Depth:", self.bit_depth_combo)
+
+        self.gain_combo = QComboBox()
+        for gain_db in GAIN_OPTIONS_DB:
+            label = "0 dB" if gain_db == 0 else f"+{gain_db} dB"
+            self.gain_combo.addItem(label, gain_db)
+        form.addRow("Input Gain:", self.gain_combo)
+
+        self.test_button = QPushButton("Test Recording Device")
+        self.test_button.clicked.connect(self._test_recording_device)
+        form.addRow("", self.test_button)
+
+        return group
+
+    def _build_recording_group(self) -> QGroupBox:
+        group = QGroupBox("Recording")
+        form = QFormLayout(group)
+
+        folder_row = QHBoxLayout()
+        self.save_folder_edit = QLineEdit()
+        folder_row.addWidget(self.save_folder_edit)
+        browse_btn = QPushButton("Browse…")
+        browse_btn.clicked.connect(self._browse_save_folder)
+        folder_row.addWidget(browse_btn)
+        form.addRow("Save Folder:", folder_row)
+
+        self.project_name_edit = QLineEdit()
+        self.project_name_edit.textChanged.connect(self._update_filename_preview)
+        form.addRow("Project Name:", self.project_name_edit)
+
+        self.filename_preview_label = QLabel()
+        self.filename_preview_label.setObjectName("sessionLabel")
+        form.addRow("Filename Preview:", self.filename_preview_label)
+
+        self.auto_increment_check = QCheckBox("Auto increment filenames")
+        self.auto_increment_check.toggled.connect(self._update_filename_preview)
+        form.addRow("", self.auto_increment_check)
+
+        max_row = QHBoxLayout()
+        self.max_length_mode_combo = QComboBox()
+        self.max_length_mode_combo.addItem("Unlimited", 0)
+        self.max_length_mode_combo.addItem("User Defined", 1)
+        self.max_length_mode_combo.currentIndexChanged.connect(self._on_max_length_mode_changed)
+        max_row.addWidget(self.max_length_mode_combo)
+        self.max_length_spin = QSpinBox()
+        self.max_length_spin.setRange(1, 3600)
+        self.max_length_spin.setSuffix(" sec")
+        self.max_length_spin.setValue(300)
+        max_row.addWidget(self.max_length_spin)
+        form.addRow("Maximum Recording Length:", max_row)
+
+        return group
+
+    def _build_playback_group(self) -> QGroupBox:
+        group = QGroupBox("Playback")
+        form = QFormLayout(group)
+
+        self.output_device_combo = QComboBox()
+        form.addRow("Playback Device:", self.output_device_combo)
+
+        return group
+
+    def _build_general_group(self) -> QGroupBox:
+        group = QGroupBox("General")
+        form = QFormLayout(group)
+
+        self.launch_startup_check = QCheckBox("Launch recorder on startup")
+        form.addRow("", self.launch_startup_check)
+
+        self.remember_project_check = QCheckBox("Remember last project")
+        form.addRow("", self.remember_project_check)
+
+        self.open_folder_check = QCheckBox("Open last save folder on launch")
+        form.addRow("", self.open_folder_check)
+
+        self.confirm_overwrite_check = QCheckBox("Confirm before overwriting files")
+        form.addRow("", self.confirm_overwrite_check)
+
+        return group
+
+    def _load_values(self) -> None:
+        self._populate_input_devices(self._draft.device_index)
+        self._populate_output_devices(self._draft.playback_device_index)
+
+        self._set_combo_data(self.channel_combo, normalize_channels(self._draft.recording_channels))
+        self._set_combo_data(self.sample_rate_combo, normalize_sample_rate(self._draft.sample_rate))
+        self._set_combo_data(self.bit_depth_combo, normalize_bit_depth(self._draft.bit_depth))
+        self._set_combo_data(self.gain_combo, normalize_input_gain_db(self._draft.input_gain_db))
+
+        self.save_folder_edit.setText(str(Path(self._draft.output_root).expanduser()))
+        self.project_name_edit.setText(self._draft.project_name)
+        self.auto_increment_check.setChecked(self._draft.auto_increment_filenames)
+
+        if self._draft.max_recording_seconds > 0:
+            self.max_length_mode_combo.setCurrentIndex(1)
+            self.max_length_spin.setValue(self._draft.max_recording_seconds)
+        else:
+            self.max_length_mode_combo.setCurrentIndex(0)
+        self._on_max_length_mode_changed()
+
+        self.launch_startup_check.setChecked(self._draft.launch_on_startup)
+        self.remember_project_check.setChecked(self._draft.remember_last_project)
+        self.open_folder_check.setChecked(self._draft.open_save_folder_on_launch)
+        self.confirm_overwrite_check.setChecked(self._draft.confirm_before_overwrite)
+
+        self._update_filename_preview()
+
+    def _populate_input_devices(self, preferred: int | None) -> None:
+        self.input_device_combo.clear()
+        self.input_device_combo.addItem("Default System Input", None)
+        for device in list_input_devices():
+            self.input_device_combo.addItem(device.label, device.index)
+
+        if preferred is None:
+            self.input_device_combo.setCurrentIndex(0)
+            return
+
+        for idx in range(self.input_device_combo.count()):
+            if self.input_device_combo.itemData(idx) == preferred:
+                self.input_device_combo.setCurrentIndex(idx)
+                return
+
+    def _populate_output_devices(self, preferred: int | None) -> None:
+        self.output_device_combo.clear()
+        self.output_device_combo.addItem("Default System Output", None)
+        for device in list_output_devices():
+            self.output_device_combo.addItem(device.label, device.index)
+
+        if preferred is None:
+            self.output_device_combo.setCurrentIndex(0)
+            return
+
+        for idx in range(self.output_device_combo.count()):
+            if self.output_device_combo.itemData(idx) == preferred:
+                self.output_device_combo.setCurrentIndex(idx)
+                return
+
+    def _set_combo_data(self, combo: QComboBox, value) -> None:
+        for idx in range(combo.count()):
+            if combo.itemData(idx) == value:
+                combo.setCurrentIndex(idx)
+                return
+
+    def _on_max_length_mode_changed(self) -> None:
+        user_defined = self.max_length_mode_combo.currentData() == 1
+        self.max_length_spin.setEnabled(user_defined)
+
+    def _update_filename_preview(self) -> None:
+        project_name = sanitize_project_name(self.project_name_edit.text())
+        auto_increment = self.auto_increment_check.isChecked()
+        preview = replace(
+            self._draft,
+            project_name=project_name,
+            auto_increment_filenames=auto_increment,
+        ).preview_filename()
+        self.filename_preview_label.setText(preview)
+
+    def _browse_save_folder(self) -> None:
+        current = Path(self.save_folder_edit.text()).expanduser()
+        start = str(current if current.exists() else Path.home())
+        folder = QFileDialog.getExistingDirectory(self, "Select Save Folder", start)
+        if folder:
+            self.save_folder_edit.setText(folder)
+
+    def _test_recording_device(self) -> None:
+        device_data = self.input_device_combo.currentData()
+        try:
+            device_index = (
+                resolve_device_index(int(device_data))
+                if device_data is not None
+                else resolve_device_index(None)
+            )
+            channels = normalize_channels(self.channel_combo.currentData())
+            sample_rate = normalize_sample_rate(self.sample_rate_combo.currentData())
+            gain_db = normalize_input_gain_db(self.gain_combo.currentData())
+        except RuntimeError as exc:
+            QMessageBox.critical(self, "Test Recording Device", str(exc))
+            return
+
+        recorder = Recorder()
+        self.test_button.setEnabled(False)
+        try:
+            recorder.start(
+                device_index,
+                sample_rate,
+                channels=channels,
+                gain_db=gain_db,
+            )
+            time.sleep(1.5)
+            audio = recorder.stop()
+        except Exception as exc:
+            QMessageBox.critical(self, "Test Recording Device", f"Test failed: {exc}")
+            return
+        finally:
+            self.test_button.setEnabled(True)
+
+        if audio.size == 0:
+            QMessageBox.warning(self, "Test Recording Device", "No audio was captured.")
+            return
+
+        peak = float(np.max(np.abs(audio)))
+        QMessageBox.information(
+            self,
+            "Test Recording Device",
+            f"Device test succeeded.\nPeak level: {peak * 100:.1f}%",
+        )
+
+    def _accept(self) -> None:
+        save_folder = self.save_folder_edit.text().strip()
+        if not save_folder:
+            QMessageBox.warning(self, "Settings", "Save folder cannot be empty.")
+            return
+
+        project_name = sanitize_project_name(self.project_name_edit.text())
+        if not project_name:
+            QMessageBox.warning(self, "Settings", "Project name cannot be empty.")
+            return
+
+        max_seconds = (
+            self.max_length_spin.value()
+            if self.max_length_mode_combo.currentData() == 1
+            else 0
+        )
+
+        self._draft = replace(
+            self._draft,
+            device_index=self.input_device_combo.currentData(),
+            recording_channels=normalize_channels(self.channel_combo.currentData()),
+            sample_rate=normalize_sample_rate(self.sample_rate_combo.currentData()),
+            bit_depth=normalize_bit_depth(self.bit_depth_combo.currentData()),
+            input_gain_db=normalize_input_gain_db(self.gain_combo.currentData()),
+            output_root=str(Path(save_folder).expanduser()),
+            project_name=project_name,
+            auto_increment_filenames=self.auto_increment_check.isChecked(),
+            max_recording_seconds=max_seconds,
+            playback_device_index=self.output_device_combo.currentData(),
+            launch_on_startup=self.launch_startup_check.isChecked(),
+            remember_last_project=self.remember_project_check.isChecked(),
+            open_save_folder_on_launch=self.open_folder_check.isChecked(),
+            confirm_before_overwrite=self.confirm_overwrite_check.isChecked(),
+        )
+        self.accept()
