@@ -1,6 +1,6 @@
-# Quick Takes Go
+# Take-Pilot-Go
 
-Minimal record-only desktop recorder for voice-over quick takes. Based on the pre-Studio VO Quick Takes app, with playback stop/replay fixes, Focusrite/PipeWire routing, and per-row Play/Stop/Delete controls.
+Minimal record-only desktop recorder for voice-over takes. Based on the pre-Studio VO Quick Takes app, with playback stop/replay fixes, Focusrite/PipeWire routing, and per-row take controls.
 
 ## Quick start
 

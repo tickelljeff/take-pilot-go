@@ -39,5 +39,5 @@ def apply_app_icon(app) -> QIcon:
     if not icon.isNull():
         app.setWindowIcon(icon)
     if hasattr(app, "setDesktopFileName"):
-        app.setDesktopFileName("quicktakes-go")
+        app.setDesktopFileName("take-pilot-go")
     return icon

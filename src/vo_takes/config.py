@@ -200,8 +200,8 @@ class Settings:
             desktop = (
                 "[Desktop Entry]\n"
                 "Type=Application\n"
-                "Name=QuickTakes-Go\n"
-                "Comment=Minimal record-only VO quick takes recorder\n"
+                "Name=Take-Pilot-Go\n"
+                "Comment=Record-only VO takes recorder\n"
                 f"Exec={python_exec} -m vo_takes\n"
                 f"Path={project_root}\n"
                 f"Icon={bundled_icon_path()}\n"

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "quick-takes-go"
 version = "0.1.0"
-description = "Quick Takes Go — minimal record-only VO quick takes recorder"
+description = "Take-Pilot-Go — minimal record-only VO takes recorder"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

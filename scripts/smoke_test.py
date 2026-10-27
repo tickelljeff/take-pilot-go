@@ -29,7 +29,7 @@ def fail(label: str, detail: str = "") -> None:
 
 
 def main() -> int:
-    print("VO Quick Takes — smoke test\n")
+    print("Take-Pilot-Go — smoke test\n")
 
     print("[1] App launch time")
     t0 = time.perf_counter()

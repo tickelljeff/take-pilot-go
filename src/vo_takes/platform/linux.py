@@ -34,7 +34,7 @@ class LinuxPlatformServices:
             "[Desktop Entry]\n"
             "Type=Application\n"
             f"Name={APP_NAME}\n"
-            "Comment=Minimal recorder for voice-over quick takes\n"
+            "Comment=Record-only VO takes recorder\n"
             f"Exec={exec_line}\n"
             f"Path={working_dir}\n"
             "Icon=audio-input-microphone\n"

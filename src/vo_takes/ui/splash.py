@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QVBoxLayout, QWidget
 
-STARTUP_LOGO_PATH = Path(__file__).resolve().parent.parent / "assets" / "startup-logo.jpg"
+STARTUP_LOGO_PATH = Path(__file__).resolve().parent.parent / "assets" / "startup-logo.png"
 SPLASH_DURATION_MS = 5000
 SPLASH_MAX_SIZE = 720
 
