@@ -119,11 +119,13 @@ def main() -> int:
     print("\n[7] Settings persistence")
     original_device = settings.device_index
     original_root = settings.output_root
+    original_last_session = settings.last_session_dir
     test_root = tempfile.mkdtemp(prefix="vo-smoke-")
     try:
         saved_device = device_index
         settings.device_index = saved_device
         settings.output_root = test_root
+        settings.last_session_dir = None
         settings.save()
 
         reloaded = Settings.load()
@@ -136,6 +138,7 @@ def main() -> int:
         shutil.rmtree(test_root, ignore_errors=True)
         settings.device_index = original_device
         settings.output_root = original_root
+        settings.last_session_dir = original_last_session
         settings.save()
 
     print("\n[8] Record / playback state switching")
@@ -163,18 +166,18 @@ def main() -> int:
 
     print("\n[9] Space hotkey wiring")
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtTest import QTest
 
     if window.state == AppState.RECORDING:
         window._stop_recording()
         app.processEvents()
 
-    event = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
-    window.keyPressEvent(event)
+    window.activateWindow()
+    QTest.keyClick(window, Qt.Key.Key_Space)
     app.processEvents()
     if window.state != AppState.RECORDING:
         fail("Space did not start recording")
-    window.keyPressEvent(event)
+    QTest.keyClick(window, Qt.Key.Key_Space)
     app.processEvents()
     if window.state != AppState.MONITORING:
         fail("Space did not stop recording")

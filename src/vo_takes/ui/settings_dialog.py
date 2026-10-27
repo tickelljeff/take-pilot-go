@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -55,8 +56,16 @@ class SettingsDialog(QDialog):
         self.setMinimumWidth(520)
         self._original = settings
         self._draft = copy.deepcopy(settings)
+        self._content_container: QWidget | None = None
+        self._scroll: QScrollArea | None = None
+        self._buttons: QDialogButtonBox | None = None
         self._build_ui()
         self._load_values()
+        self._fit_to_content()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._fit_to_content()
 
     def result_settings(self) -> Settings:
         return self._draft
@@ -74,7 +83,6 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._build_recording_group())
         layout.addWidget(self._build_playback_group())
         layout.addWidget(self._build_general_group())
-        layout.addStretch()
 
         scroll.setWidget(container)
         root.addWidget(scroll)
@@ -85,6 +93,62 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
+
+        self._scroll = scroll
+        self._content_container = container
+        self._buttons = buttons
+
+    def _fit_to_content(self) -> None:
+        if self._content_container is None or self._scroll is None or self._buttons is None:
+            return
+
+        root_layout = self.layout()
+        if root_layout is None:
+            return
+
+        self._content_container.adjustSize()
+        content_size = self._content_container.sizeHint()
+        buttons_size = self._buttons.sizeHint()
+        margins = root_layout.contentsMargins()
+        spacing = root_layout.spacing()
+
+        width = max(
+            520,
+            content_size.width() + margins.left() + margins.right() + 32,
+        )
+        content_height = content_size.height()
+        height = (
+            content_height
+            + buttons_size.height()
+            + margins.top()
+            + margins.bottom()
+            + spacing
+        )
+
+        max_width = width
+        max_height = height
+        screen = QGuiApplication.screenAt(self.frameGeometry().center()) or QGuiApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            max_width = min(width, int(available.width() * 0.9))
+            max_height = min(height, int(available.height() * 0.9))
+
+        if height <= max_height:
+            self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self._scroll.setMinimumHeight(content_height)
+            self._scroll.setMaximumHeight(content_height)
+            self.resize(max_width, height)
+        else:
+            scroll_height = max_height - (
+                buttons_size.height() + margins.top() + margins.bottom() + spacing
+            )
+            self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            self._scroll.setMinimumHeight(scroll_height)
+            self._scroll.setMaximumHeight(scroll_height)
+            self.resize(max_width, max_height)
+
+        self.setMinimumSize(min(520, max_width), min(height, max_height))
+        self.setMaximumSize(max_width, max_height)
 
     def _build_audio_group(self) -> QGroupBox:
         group = QGroupBox("Audio")
@@ -184,6 +248,9 @@ class SettingsDialog(QDialog):
         self.confirm_overwrite_check = QCheckBox("Confirm before overwriting files")
         form.addRow("", self.confirm_overwrite_check)
 
+        self.show_logo_check = QCheckBox("Show logo on startup")
+        form.addRow("", self.show_logo_check)
+
         return group
 
     def _load_values(self) -> None:
@@ -210,6 +277,7 @@ class SettingsDialog(QDialog):
         self.remember_project_check.setChecked(self._draft.remember_last_project)
         self.open_folder_check.setChecked(self._draft.open_save_folder_on_launch)
         self.confirm_overwrite_check.setChecked(self._draft.confirm_before_overwrite)
+        self.show_logo_check.setChecked(self._draft.show_logo_on_startup)
 
         self._update_filename_preview()
 
@@ -346,5 +414,6 @@ class SettingsDialog(QDialog):
             remember_last_project=self.remember_project_check.isChecked(),
             open_save_folder_on_launch=self.open_folder_check.isChecked(),
             confirm_before_overwrite=self.confirm_overwrite_check.isChecked(),
+            show_logo_on_startup=self.show_logo_check.isChecked(),
         )
         self.accept()

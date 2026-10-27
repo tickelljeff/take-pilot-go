@@ -7,6 +7,7 @@ from enum import Enum, auto
 from pathlib import Path
 
 from PySide6.QtCore import QElapsedTimer, Qt, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -23,6 +24,7 @@ from vo_takes.audio.player import Player
 from vo_takes.audio.recorder import Recorder
 from vo_takes.config import Settings
 from vo_takes.session.manager import SessionManager, Take
+from vo_takes.ui.app_icon import app_icon
 from vo_takes.ui.settings_dialog import SettingsDialog
 from vo_takes.ui.widgets import LevelMeter, RecordButton, TakeListWidget, format_duration
 
@@ -48,9 +50,13 @@ class MainWindow(QWidget):
         self._takes_by_path: dict[str, Take] = {}
 
         self.setWindowTitle(APP_NAME)
+        icon = app_icon()
+        if not icon.isNull():
+            self.setWindowIcon(icon)
         self.setMinimumSize(520, 420)
         self._build_ui()
         self._wire_signals()
+        self._wire_shortcuts()
         self._refresh_take_list()
         self._update_session_label()
         self._start_monitoring()
@@ -112,6 +118,34 @@ class MainWindow(QWidget):
         self.player.finished.connect(self._on_playback_finished)
         self.player.error.connect(self._show_error)
 
+    def _wire_shortcuts(self) -> None:
+        context = Qt.ShortcutContext.WindowShortcut
+
+        space = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
+        space.setContext(context)
+        space.activated.connect(self._toggle_recording)
+
+        enter = QShortcut(QKeySequence(Qt.Key.Key_Return), self)
+        enter.setContext(context)
+        enter.activated.connect(self._play_selected)
+
+        delete = QShortcut(QKeySequence(Qt.Key.Key_Delete), self)
+        delete.setContext(context)
+        delete.activated.connect(self._delete_selected)
+
+        esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        esc.setContext(context)
+        esc.activated.connect(self._stop_playback)
+
+    def _delete_selected(self) -> None:
+        path = self.take_list.selected_path()
+        if path is not None:
+            self._delete_take_path(path)
+
+    def _stop_playback(self) -> None:
+        if self.player.is_playing:
+            self.player.stop()
+
     def _recording_device_index(self) -> int:
         return resolve_device_index(self.settings.device_index)
 
@@ -134,7 +168,7 @@ class MainWindow(QWidget):
 
     def _update_session_label(self) -> None:
         self.session_label.setText(
-            f"Takes in: {self.session.session_path}\n"
+            f"Save folder: {self.session.output_root}\n"
             f"Next file: {self.session.next_save_path().name}"
         )
 
@@ -147,27 +181,30 @@ class MainWindow(QWidget):
         if dialog.exec() != SettingsDialog.DialogCode.Accepted:
             return
 
-        previous_session = str(self.session.session_path)
         self.settings = dialog.result_settings()
         self.settings.save()
-        self._apply_settings(previous_session)
+        self._apply_settings()
 
-    def _apply_settings(self, previous_session: str) -> None:
+    def _apply_settings(self) -> None:
         if self.state == AppState.PLAYING:
             self.player.stop()
 
         self._stop_monitoring()
 
-        recording_settings_changed = (
-            str(Path(self.settings.output_root).expanduser()) != str(self.session.output_root)
-            or not self.settings.remember_last_project
-            or previous_session != self.settings.last_session_dir
-        )
+        new_output_root = Path(self.settings.output_root).expanduser()
+        output_root_changed = str(new_output_root) != str(self.session.output_root)
 
-        if recording_settings_changed and not self.settings.remember_last_project:
+        if output_root_changed:
+            self.settings.last_session_dir = None
+
+        if not self.settings.remember_last_project:
+            self.settings.last_session_dir = None
             self.session.reset_session()
         else:
             self.session = SessionManager(self.settings)
+
+        if output_root_changed:
+            self.settings.save()
 
         self._refresh_take_list()
         self._update_session_label()
@@ -375,29 +412,6 @@ class MainWindow(QWidget):
 
     def _show_error(self, message: str) -> None:
         QMessageBox.critical(self, APP_NAME, message)
-
-    def keyPressEvent(self, event) -> None:
-        key = event.key()
-        if key == Qt.Key.Key_Space and event.modifiers() == Qt.KeyboardModifier.NoModifier:
-            self._toggle_recording()
-            event.accept()
-            return
-        if key == Qt.Key.Key_Return and event.modifiers() == Qt.KeyboardModifier.NoModifier:
-            self._play_selected()
-            event.accept()
-            return
-        if key == Qt.Key.Key_Delete:
-            path = self.take_list.selected_path()
-            if path is not None:
-                self._delete_take_path(path)
-            event.accept()
-            return
-        if key == Qt.Key.Key_Escape:
-            if self.player.is_playing:
-                self.player.stop()
-            event.accept()
-            return
-        super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:
         if self.recorder.is_recording:

@@ -40,6 +40,7 @@ class RecordButton(QPushButton):
         super().__init__("●  RECORD")
         self.setMinimumHeight(56)
         self.setMinimumWidth(180)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._update_style(False)
 
     def set_recording(self, recording: bool) -> None:

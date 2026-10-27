@@ -50,10 +50,17 @@ class SessionManager:
             return re.compile(rf"^{prefix}_(\d{{3}})\.wav$", re.IGNORECASE)
         return re.compile(rf"^{prefix}\.wav$", re.IGNORECASE)
 
+    def _is_under_output_root(self, session_dir: Path) -> bool:
+        try:
+            session_dir.resolve().relative_to(self.output_root.resolve())
+            return True
+        except ValueError:
+            return False
+
     def _resolve_session_dir(self) -> Path:
         if self.settings.remember_last_project and self.settings.last_session_dir:
             existing = Path(self.settings.last_session_dir).expanduser()
-            if existing.is_dir():
+            if existing.is_dir() and self._is_under_output_root(existing):
                 return existing
         return self._create_session_dir()
 

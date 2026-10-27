@@ -8,9 +8,9 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-CONFIG_DIR = Path.home() / ".config" / "vo-quick-takes"
+CONFIG_DIR = Path.home() / ".config" / "quick-takes-go"
 CONFIG_PATH = CONFIG_DIR / "settings.json"
-AUTOSTART_PATH = Path.home() / ".config" / "autostart" / "vo-quick-takes.desktop"
+AUTOSTART_PATH = Path.home() / ".config" / "autostart" / "quick-takes-go.desktop"
 DEFAULT_OUTPUT_ROOT = Path.home() / "Documents" / "OneClick Recordings"
 DEFAULT_PROJECT_NAME = "Recording"
 SAMPLE_RATE = 48000
@@ -113,6 +113,7 @@ class Settings:
     remember_last_project: bool = True
     open_save_folder_on_launch: bool = True
     confirm_before_overwrite: bool = True
+    show_logo_on_startup: bool = True
 
     # Session state
     last_session_dir: str | None = None
@@ -138,6 +139,7 @@ class Settings:
                 remember_last_project=bool(data.get("remember_last_project", True)),
                 open_save_folder_on_launch=bool(data.get("open_save_folder_on_launch", True)),
                 confirm_before_overwrite=bool(data.get("confirm_before_overwrite", True)),
+                show_logo_on_startup=bool(data.get("show_logo_on_startup", True)),
                 last_session_dir=data.get("last_session_dir"),
             )
         except (json.JSONDecodeError, OSError, TypeError, ValueError):
@@ -155,6 +157,8 @@ class Settings:
         return filename_preview(self.project_name, self.auto_increment_filenames, number)
 
     def _sync_autostart(self) -> None:
+        from vo_takes.ui.app_icon import bundled_icon_path
+
         project_root = Path(__file__).resolve().parents[2]
         python_exec = project_root / ".venv" / "bin" / "python"
         if not python_exec.exists():
@@ -165,11 +169,11 @@ class Settings:
             desktop = (
                 "[Desktop Entry]\n"
                 "Type=Application\n"
-                "Name=VO Quick Takes\n"
-                "Comment=Minimal recorder for VO quick takes\n"
+                "Name=QuickTakes-Go\n"
+                "Comment=Minimal record-only VO quick takes recorder\n"
                 f"Exec={python_exec} -m vo_takes\n"
                 f"Path={project_root}\n"
-                "Icon=audio-input-microphone\n"
+                f"Icon={bundled_icon_path()}\n"
                 "Terminal=false\n"
                 "X-GNOME-Autostart-enabled=true\n"
             )
