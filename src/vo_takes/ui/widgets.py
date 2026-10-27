@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -12,10 +11,11 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QProgressBar,
     QPushButton,
     QWidget,
 )
+
+from vo_takes.ui.level_meter import LevelMeter
 
 from vo_takes.session.manager import Take
 
@@ -48,36 +48,6 @@ def take_display_name(filename: str) -> str:
     if filename.lower().endswith(".wav"):
         return filename[:-4]
     return filename
-
-
-class LevelMeter(QProgressBar):
-    """Log-scaled meter with sensitive response for quiet inputs."""
-
-    MIN_DB = -42.0
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.setRange(0, 100)
-        self.setTextVisible(False)
-        self.setFixedHeight(24)
-        self._display = 0.0
-
-    def _peak_to_percent(self, peak: float) -> float:
-        db = 20.0 * math.log10(max(peak, 1e-9))
-        ratio = (db - self.MIN_DB) / -self.MIN_DB
-        return max(0.0, min(100.0, ratio * 100.0))
-
-    def set_level(self, peak: float) -> None:
-        target = self._peak_to_percent(peak)
-        if target >= self._display:
-            self._display = target
-        else:
-            self._display = max(target, self._display * 0.78)
-        self.setValue(int(self._display))
-
-    def reset_level(self) -> None:
-        self._display = 0.0
-        self.setValue(0)
 
 
 class RecordButton(QPushButton):

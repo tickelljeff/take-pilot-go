@@ -6,6 +6,7 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
 import sounddevice as sd
 import soundfile as sf
 from PySide6.QtCore import QObject, Signal
@@ -31,11 +32,18 @@ class Player(QObject):
         self._playing = False
         self._generation = 0
         self._thread: threading.Thread | None = None
+        self._playback_peak = 0.0
 
     @property
     def is_playing(self) -> bool:
         with self._lock:
             return self._playing
+
+    def read_peak(self) -> float:
+        with self._lock:
+            value = self._playback_peak
+            self._playback_peak = 0.0
+            return value
 
     def play_async(self, path: Path, device_index: int | None = None) -> None:
         self._cancel_playback(emit_finished=False)
@@ -104,6 +112,70 @@ class Player(QObject):
         self._stop_portaudio()
         return False
 
+    def _play_buffer_with_stream(
+        self,
+        buffer: np.ndarray,
+        sample_rate: int,
+        device_index: int,
+        generation: int,
+    ) -> bool:
+        position = 0
+        total_frames = len(buffer)
+
+        with self._lock:
+            self._playback_peak = 0.0
+
+        def callback(outdata, frames, _time, status) -> None:
+            nonlocal position
+            if status:
+                pass
+            if not self._is_active(generation):
+                outdata.fill(0)
+                raise sd.CallbackStop()
+
+            end = min(position + frames, total_frames)
+            if position >= total_frames:
+                outdata.fill(0)
+                raise sd.CallbackStop()
+
+            chunk = buffer[position:end]
+            if chunk.shape[0] < frames:
+                outdata[: chunk.shape[0]] = chunk
+                outdata[chunk.shape[0] :].fill(0)
+            else:
+                outdata[:] = chunk
+
+            if chunk.size:
+                peak = float(np.max(np.abs(chunk)))
+                with self._lock:
+                    if peak > self._playback_peak:
+                        self._playback_peak = peak
+
+            position = end
+            if position >= total_frames:
+                raise sd.CallbackStop()
+
+        stream = sd.OutputStream(
+            samplerate=sample_rate,
+            device=device_index,
+            channels=buffer.shape[1],
+            callback=callback,
+            finished_callback=lambda: None,
+        )
+        try:
+            stream.start()
+            while self._is_active(generation) and stream.active:
+                time.sleep(_POLL_INTERVAL_SECONDS)
+            if not self._is_active(generation):
+                self._stop_portaudio()
+                stream.stop()
+                return False
+            return position >= total_frames
+        finally:
+            if stream.active:
+                stream.stop()
+            stream.close()
+
     def _play_worker(self, path: Path, device_index: int | None, generation: int) -> None:
         if not self._mark_playing(generation):
             return
@@ -125,11 +197,9 @@ class Player(QObject):
                     if not self._is_active(generation):
                         return
                     get_platform().prepare_playback_output(candidate)
-                    sd.play(buffer, sample_rate, device=candidate, blocking=False)
-                    if not self._wait_for_playback(generation):
-                        return
-                    last_error = None
-                    break
+                    if self._play_buffer_with_stream(buffer, sample_rate, candidate, generation):
+                        last_error = None
+                        break
                 except Exception as exc:
                     last_error = exc
                     self._stop_portaudio()

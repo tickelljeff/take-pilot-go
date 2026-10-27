@@ -63,6 +63,11 @@ class SessionManager:
         return self.session_dir
 
     @property
+    def client_path(self) -> Path:
+        """Recordings root / Client (parent of project folder)."""
+        return self.session_dir.parent.parent
+
+    @property
     def output_root(self) -> Path:
         """Alias for the recordings root folder (backward compatibility)."""
         return self.recordings_root

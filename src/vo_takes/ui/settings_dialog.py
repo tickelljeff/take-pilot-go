@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -51,7 +52,49 @@ from vo_takes.config import (
     sanitize_client_name,
     sanitize_folder_name,
 )
+from vo_takes.session.clients import (
+    ClientPathConflictError,
+    create_client_dir,
+    client_path_is_file,
+    find_client_dir,
+    is_client_folder_under_root,
+)
 from vo_takes.session.layout import session_date_str
+
+_MAX_LENGTH_CONTROL_HEIGHT = 34
+_MAX_LENGTH_SECONDS_STYLE = """
+QFrame#maxLengthSecondsFrame {
+    background-color: #2b2b2b;
+    border: 1px solid #404040;
+    border-radius: 4px;
+}
+QSpinBox#maxLengthSpin {
+    background-color: transparent;
+    border: none;
+    padding: 4px 8px;
+    min-height: 0;
+}
+QPushButton#maxLengthStepUp, QPushButton#maxLengthStepDown {
+    color: #ffffff;
+    font-weight: bold;
+    font-size: 14px;
+    background-color: #454545;
+    border: none;
+    border-left: 1px solid #404040;
+    border-radius: 0;
+    padding: 0;
+    margin: 0;
+}
+QPushButton#maxLengthStepUp:hover, QPushButton#maxLengthStepDown:hover {
+    background-color: #5a5a5a;
+}
+QPushButton#maxLengthStepUp:pressed, QPushButton#maxLengthStepDown:pressed {
+    background-color: #353535;
+}
+QPushButton#maxLengthStepUp {
+    border-bottom: 1px solid #404040;
+}
+"""
 
 
 class SettingsDialog(QDialog):
@@ -64,6 +107,8 @@ class SettingsDialog(QDialog):
         self._content_container: QWidget | None = None
         self._scroll: QScrollArea | None = None
         self._buttons: QDialogButtonBox | None = None
+        self._client_field_at_load = ""
+        self._client_chosen_via_browse = False
         self._build_ui()
         self._load_values()
         self._fit_to_content()
@@ -193,16 +238,14 @@ class SettingsDialog(QDialog):
         group = QGroupBox("Recording")
         form = QFormLayout(group)
 
-        folder_row = QHBoxLayout()
-        self.save_folder_edit = QLineEdit()
-        folder_row.addWidget(self.save_folder_edit)
-        browse_btn = QPushButton("Browse…")
-        browse_btn.clicked.connect(self._browse_save_folder)
-        folder_row.addWidget(browse_btn)
-        form.addRow("Recordings Root Folder:", folder_row)
-
+        client_row = QHBoxLayout()
         self.client_name_edit = QLineEdit()
-        form.addRow("Client:", self.client_name_edit)
+        self.client_name_edit.textChanged.connect(self._on_client_name_edited)
+        client_row.addWidget(self.client_name_edit)
+        client_browse_btn = QPushButton("Browse…")
+        client_browse_btn.clicked.connect(self._browse_client_folder)
+        client_row.addWidget(client_browse_btn)
+        form.addRow("Client:", client_row)
 
         self.project_name_edit = QLineEdit()
         self.project_name_edit.textChanged.connect(self._update_filename_preview)
@@ -221,17 +264,77 @@ class SettingsDialog(QDialog):
         form.addRow("", self.auto_increment_check)
 
         max_row = QHBoxLayout()
+        max_row.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        max_row.setSpacing(8)
         self.max_length_mode_combo = QComboBox()
         self.max_length_mode_combo.addItem("Unlimited", 0)
         self.max_length_mode_combo.addItem("User Defined", 1)
+        self.max_length_mode_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.max_length_mode_combo.setMinimumContentsLength(
+            max(len(self.max_length_mode_combo.itemText(i)) for i in range(2))
+        )
+        self.max_length_mode_combo.setFixedHeight(_MAX_LENGTH_CONTROL_HEIGHT)
         self.max_length_mode_combo.currentIndexChanged.connect(self._on_max_length_mode_changed)
         max_row.addWidget(self.max_length_mode_combo)
+
+        self.max_length_seconds_frame = QFrame()
+        self.max_length_seconds_frame.setObjectName("maxLengthSecondsFrame")
+        self.max_length_seconds_frame.setStyleSheet(_MAX_LENGTH_SECONDS_STYLE)
+        self.max_length_seconds_frame.setFixedHeight(_MAX_LENGTH_CONTROL_HEIGHT)
+        self.max_length_seconds_frame.setFixedWidth(132)
+
+        seconds_layout = QHBoxLayout(self.max_length_seconds_frame)
+        seconds_layout.setContentsMargins(0, 0, 0, 0)
+        seconds_layout.setSpacing(0)
+
         self.max_length_spin = QSpinBox()
+        self.max_length_spin.setObjectName("maxLengthSpin")
+        self.max_length_spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.max_length_spin.setRange(1, 3600)
         self.max_length_spin.setSuffix(" sec")
         self.max_length_spin.setValue(300)
-        max_row.addWidget(self.max_length_spin)
+        self.max_length_spin.setFixedHeight(_MAX_LENGTH_CONTROL_HEIGHT)
+        seconds_layout.addWidget(self.max_length_spin, 1)
+
+        step_col = QVBoxLayout()
+        step_col.setContentsMargins(0, 0, 0, 0)
+        step_col.setSpacing(0)
+        step_button_height = _MAX_LENGTH_CONTROL_HEIGHT // 2
+        self.max_length_step_up = QPushButton("+")
+        self.max_length_step_up.setObjectName("maxLengthStepUp")
+        self.max_length_step_down = QPushButton("\u2212")
+        self.max_length_step_down.setObjectName("maxLengthStepDown")
+        for btn in (self.max_length_step_up, self.max_length_step_down):
+            btn.setFixedWidth(26)
+            btn.setFixedHeight(step_button_height)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.max_length_step_up.clicked.connect(self.max_length_spin.stepUp)
+        self.max_length_step_down.clicked.connect(self.max_length_spin.stepDown)
+        step_col.addWidget(self.max_length_step_up)
+        step_col.addWidget(self.max_length_step_down)
+        seconds_layout.addLayout(step_col)
+
+        self.max_length_spin_slot = QWidget()
+        spin_slot_layout = QHBoxLayout(self.max_length_spin_slot)
+        spin_slot_layout.setContentsMargins(0, 0, 0, 0)
+        spin_slot_layout.setSpacing(0)
+        spin_slot_layout.addWidget(self.max_length_seconds_frame)
+        self.max_length_spin_slot.setFixedHeight(_MAX_LENGTH_CONTROL_HEIGHT)
+        self.max_length_spin_slot.setFixedWidth(132)
+
+        max_row.addWidget(self.max_length_spin_slot)
+        max_row.addStretch(1)
         form.addRow("Maximum Recording Length:", max_row)
+
+        folder_row = QHBoxLayout()
+        self.save_folder_edit = QLineEdit()
+        folder_row.addWidget(self.save_folder_edit)
+        browse_btn = QPushButton("Browse…")
+        browse_btn.clicked.connect(self._browse_save_folder)
+        folder_row.addWidget(browse_btn)
+        form.addRow("Recordings Root Folder:", folder_row)
 
         return group
 
@@ -254,7 +357,7 @@ class SettingsDialog(QDialog):
         self.remember_project_check = QCheckBox("Remember last project")
         form.addRow("", self.remember_project_check)
 
-        self.open_folder_check = QCheckBox("Open Recordings Root Folder on Exit")
+        self.open_folder_check = QCheckBox("Open current client folder on exit")
         form.addRow("", self.open_folder_check)
 
         self.confirm_overwrite_check = QCheckBox("Confirm before overwriting files")
@@ -275,18 +378,24 @@ class SettingsDialog(QDialog):
         self._set_combo_data(self.gain_combo, normalize_input_gain_db(self._draft.input_gain_db))
 
         self.save_folder_edit.setText(str(Path(self._draft.output_root).expanduser()))
+        self.client_name_edit.blockSignals(True)
         self.client_name_edit.setText(self._draft.client_name)
+        self.client_name_edit.blockSignals(False)
+        self._client_field_at_load = self._draft.client_name
+        self._client_chosen_via_browse = False
         self.project_name_edit.setText(self._draft.project_name)
         session_date = self._draft.session_date or session_date_str()
         self.session_date_label.setText(f"{session_date}  (automatic)")
         self.auto_increment_check.setChecked(self._draft.auto_increment_filenames)
 
+        self.max_length_mode_combo.blockSignals(True)
         if self._draft.max_recording_seconds > 0:
             self.max_length_mode_combo.setCurrentIndex(1)
             self.max_length_spin.setValue(self._draft.max_recording_seconds)
         else:
             self.max_length_mode_combo.setCurrentIndex(0)
-        self._on_max_length_mode_changed()
+        self.max_length_mode_combo.blockSignals(False)
+        self._apply_max_length_mode_visibility()
 
         self.launch_startup_check.setChecked(self._draft.launch_on_startup)
         self.remember_project_check.setChecked(self._draft.remember_last_project)
@@ -333,8 +442,11 @@ class SettingsDialog(QDialog):
                 return
 
     def _on_max_length_mode_changed(self) -> None:
+        self._apply_max_length_mode_visibility()
+
+    def _apply_max_length_mode_visibility(self) -> None:
         user_defined = self.max_length_mode_combo.currentData() == 1
-        self.max_length_spin.setEnabled(user_defined)
+        self.max_length_seconds_frame.setVisible(user_defined)
 
     def _update_filename_preview(self) -> None:
         project_name = sanitize_folder_name(
@@ -373,6 +485,90 @@ class SettingsDialog(QDialog):
         )
         if folder:
             self.save_folder_edit.setText(folder)
+
+    def _on_client_name_edited(self) -> None:
+        self._client_chosen_via_browse = False
+
+    def _recordings_root_path(self) -> Path:
+        return Path(self.save_folder_edit.text().strip()).expanduser()
+
+    def _browse_client_folder(self) -> None:
+        root = self._recordings_root_path()
+        if not root.is_dir():
+            QMessageBox.warning(
+                self,
+                "Settings",
+                "Set a valid Recordings Root Folder before choosing a client.",
+            )
+            return
+
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Select Client Folder",
+            str(root),
+            QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
+        )
+        if not folder:
+            return
+
+        selected = Path(folder)
+        if not is_client_folder_under_root(root, selected):
+            QMessageBox.warning(
+                self,
+                "Settings",
+                "Choose a client folder directly under the Recordings Root Folder "
+                "(not a project or session folder).",
+            )
+            return
+
+        self.client_name_edit.setText(selected.name)
+        self._client_chosen_via_browse = True
+
+    def _resolve_client_for_save(self, recordings_root: Path, client_input: str) -> str | None:
+        """Return canonical client folder name, or None if the user cancelled."""
+        client_name = sanitize_client_name(client_input)
+        if not client_name:
+            QMessageBox.warning(self, "Settings", "Client cannot be empty.")
+            return None
+
+        if client_path_is_file(recordings_root, client_name):
+            QMessageBox.warning(
+                self,
+                "Settings",
+                f'Cannot use "{client_name}": a file already exists at that path.',
+            )
+            return None
+
+        existing = find_client_dir(recordings_root, client_name)
+        if existing is not None:
+            field_text = self.client_name_edit.text().strip()
+            unchanged = field_text == self._client_field_at_load
+            if not unchanged and not self._client_chosen_via_browse:
+                reply = QMessageBox.question(
+                    self,
+                    "Client Exists",
+                    f'Client folder "{existing.name}" already exists.\n'
+                    "Use this existing client?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    return None
+            return existing.name
+
+        try:
+            created = create_client_dir(recordings_root, client_name)
+        except ClientPathConflictError as exc:
+            QMessageBox.warning(self, "Settings", str(exc))
+            return None
+        except OSError as exc:
+            QMessageBox.critical(
+                self,
+                "Settings",
+                f"Could not create client folder:\n{exc}",
+            )
+            return None
+        return created.name
 
     def _test_recording_device(self) -> None:
         device_data = self.input_device_combo.currentData()
@@ -423,9 +619,12 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "Settings", "Recordings root folder cannot be empty.")
             return
 
-        client_name = sanitize_client_name(self.client_name_edit.text())
-        if not client_name:
-            QMessageBox.warning(self, "Settings", "Client cannot be empty.")
+        recordings_root = Path(save_folder).expanduser()
+        client_name = self._resolve_client_for_save(
+            recordings_root,
+            self.client_name_edit.text(),
+        )
+        if client_name is None:
             return
 
         project_name = sanitize_folder_name(

@@ -62,7 +62,7 @@ class MainWindow(QWidget):
         icon = app_icon()
         if not icon.isNull():
             self.setWindowIcon(icon)
-        self.setMinimumSize(520, 420)
+        self.setMinimumSize(720, 420)
         self._build_ui()
         self._wire_signals()
         self._wire_shortcuts()
@@ -93,8 +93,6 @@ class MainWindow(QWidget):
         layout = QVBoxLayout(self)
 
         header = QHBoxLayout()
-        self.level_label = QLabel("Level:")
-        header.addWidget(self.level_label)
         self.level_meter = LevelMeter()
         header.addWidget(self.level_meter, stretch=1)
 
@@ -106,7 +104,7 @@ class MainWindow(QWidget):
         self.delete_selected_button.setFixedSize(170, 30)
         self.settings_button = QPushButton("Settings")
         self.open_save_folder_button = QPushButton("Open Root Folder")
-        self.load_previous_takes_button = QPushButton("Load Previous Takes")
+        self.load_previous_takes_button = QPushButton("Load Previous Session")
         for button in (
             self.settings_button,
             self.open_save_folder_button,
@@ -250,7 +248,7 @@ class MainWindow(QWidget):
     def _open_save_folder_on_exit_if_needed(self) -> None:
         if not self.settings.open_save_folder_on_exit:
             return
-        self._open_save_folder()
+        self._open_client_folder()
 
     def _open_save_folder(self) -> None:
         folder = self.session.output_root
@@ -259,6 +257,14 @@ class MainWindow(QWidget):
             subprocess.Popen(["xdg-open", str(folder)])
         except OSError as exc:
             self._show_error(f"Could not open recordings root folder: {exc}")
+
+    def _open_client_folder(self) -> None:
+        folder = self.session.client_path
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            subprocess.Popen(["xdg-open", str(folder)])
+        except OSError as exc:
+            self._show_error(f"Could not open current client folder: {exc}")
 
     def _load_previous_takes(self) -> None:
         if self.state == AppState.RECORDING:
@@ -274,7 +280,7 @@ class MainWindow(QWidget):
 
         folder = QFileDialog.getExistingDirectory(
             self,
-            "Load Previous Takes",
+            "Load Previous Session",
             start_dir,
         )
         if not folder:
@@ -624,7 +630,7 @@ class MainWindow(QWidget):
         self._update_session_label()
 
     def _on_playback_started(self) -> None:
-        self._reset_meter()
+        self.level_meter.reset_level()
         self.state = AppState.PLAYING
         self.record_button.setEnabled(False)
         self.settings_button.setEnabled(False)
@@ -640,9 +646,9 @@ class MainWindow(QWidget):
         self._start_monitoring()
 
     def _update_meter(self) -> None:
-        if self.state == AppState.PLAYING:
-            return
-        if self.state == AppState.MONITORING and self.level_monitor.is_active:
+        if self.state == AppState.PLAYING and self.player.is_playing:
+            self.level_meter.set_level(self.player.read_peak())
+        elif self.state == AppState.MONITORING and self.level_monitor.is_active:
             self.level_meter.set_level(self.level_monitor.read_peak())
         elif self.state == AppState.RECORDING and self.recorder.is_recording:
             self.level_meter.set_level(self.recorder.read_peak())
