@@ -11,6 +11,18 @@ TAKE_EXTENSION = ".wav"
 TAKE_NUMBER_WIDTH = 3
 
 
+def sanitize_take_rename(value: str) -> str:
+    """Sanitize a user-entered take name and ensure a .wav extension."""
+    cleaned = value.strip()
+    if cleaned.lower().endswith(TAKE_EXTENSION):
+        cleaned = cleaned[: -len(TAKE_EXTENSION)].strip()
+    cleaned = re.sub(r'[<>:"/\\|?*]+', "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    if not cleaned:
+        raise ValueError("Take name cannot be empty.")
+    return f"{cleaned}{TAKE_EXTENSION}"
+
+
 def project_to_filename_prefix(project_name: str) -> str:
     """Convert a project display name to a filesystem-safe filename prefix."""
     return sanitize_project_name(project_name)

@@ -354,6 +354,15 @@ class SettingsDialog(QDialog):
             )
         )
 
+    def _selected_gain_db(self) -> int:
+        data = self.gain_combo.currentData()
+        if data is not None:
+            return normalize_input_gain_db(data)
+        index = self.gain_combo.currentIndex()
+        if 0 <= index < len(GAIN_OPTIONS_DB):
+            return GAIN_OPTIONS_DB[index]
+        return normalize_input_gain_db(None)
+
     def _browse_save_folder(self) -> None:
         current = Path(self.save_folder_edit.text()).expanduser()
         start = str(current if current.exists() else Path.home())
@@ -439,7 +448,7 @@ class SettingsDialog(QDialog):
             recording_channels=normalize_channels(self.channel_combo.currentData()),
             sample_rate=normalize_sample_rate(self.sample_rate_combo.currentData()),
             bit_depth=normalize_bit_depth(self.bit_depth_combo.currentData()),
-            input_gain_db=normalize_input_gain_db(self.gain_combo.currentData()),
+            input_gain_db=self._selected_gain_db(),
             output_root=str(Path(save_folder).expanduser()),
             client_name=client_name,
             project_name=project_name,

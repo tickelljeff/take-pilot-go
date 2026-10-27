@@ -97,6 +97,32 @@ class TakeFilenameTests(unittest.TestCase):
 
             self.assertEqual(next_take.name, "Winter_Campaign_003.wav")
 
+    def test_rename_take_on_disk(self) -> None:
+        with tempfile.TemporaryDirectory() as output_root:
+            settings = Settings(
+                output_root=output_root,
+                project_name="Winter Campaign",
+                remember_last_project=False,
+                last_session_dir=None,
+            )
+            session = SessionManager(settings)
+            audio = np.zeros((4800, 1), dtype=np.float32)
+            take = session.save_take(audio, 48000, 24)
+
+            renamed = session.rename_take(take, "Final take for editing")
+
+            self.assertEqual(renamed.name, "Final take for editing.wav")
+            self.assertFalse(take.path.exists())
+            self.assertTrue(renamed.path.exists())
+
+    def test_sanitize_take_rename_appends_wav(self) -> None:
+        from vo_takes.session.filenames import sanitize_take_rename
+
+        self.assertEqual(
+            sanitize_take_rename("Final take for editing"),
+            "Final take for editing.wav",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

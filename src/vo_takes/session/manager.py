@@ -229,3 +229,21 @@ class SessionManager:
     def delete_take(self, take: Take) -> None:
         if take.path.exists():
             take.path.unlink()
+
+    def rename_take(self, take: Take, new_name: str) -> Take:
+        from vo_takes.session.filenames import sanitize_take_rename
+
+        filename = sanitize_take_rename(new_name)
+        if filename == take.name:
+            return take
+
+        destination = self.session_dir / filename
+        if destination.exists():
+            raise FileExistsError(f"A take named {filename} already exists.")
+
+        if not take.path.exists():
+            raise FileNotFoundError("Take file no longer exists.")
+
+        take.path.rename(destination)
+        number = self._take_number(filename)
+        return Take(path=destination, name=filename, number=number)

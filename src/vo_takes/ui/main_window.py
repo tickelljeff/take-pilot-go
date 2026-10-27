@@ -80,6 +80,10 @@ class MainWindow(QWidget):
         self._timer.setInterval(200)
         self._timer.timeout.connect(self._update_timer_label)
 
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._persist_settings)
+
     def show_maximized(self) -> None:
         self.showMaximized()
         self.raise_()
@@ -96,6 +100,10 @@ class MainWindow(QWidget):
 
         button_column = QVBoxLayout()
         button_column.setSpacing(6)
+        self.delete_selected_button = QPushButton("Delete Selected")
+        self.delete_selected_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.delete_selected_button.clicked.connect(self._delete_selected_takes)
+        self.delete_selected_button.setFixedSize(170, 30)
         self.settings_button = QPushButton("Settings")
         self.open_save_folder_button = QPushButton("Open Root Folder")
         self.load_previous_takes_button = QPushButton("Load Previous Takes")
@@ -127,6 +135,11 @@ class MainWindow(QWidget):
         self.session_label.setWordWrap(True)
         layout.addWidget(self.session_label)
 
+        delete_selected_row = QHBoxLayout()
+        delete_selected_row.addStretch()
+        delete_selected_row.addWidget(self.delete_selected_button)
+        layout.addLayout(delete_selected_row)
+
         self.take_list = TakeListWidget()
         self.take_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         layout.addWidget(self.take_list, stretch=1)
@@ -146,6 +159,8 @@ class MainWindow(QWidget):
         self.take_list.play_requested.connect(self._play_take_path)
         self.take_list.stop_requested.connect(self._stop_take_path)
         self.take_list.delete_requested.connect(self._delete_take_path)
+        self.take_list.rename_requested.connect(self._rename_take_path)
+        self.take_list.marks_changed.connect(self._update_delete_selected_button)
         self.player.started.connect(self._on_playback_started)
         self.player.finished.connect(self._on_playback_finished)
         self.player.error.connect(self._show_error)
@@ -296,8 +311,12 @@ class MainWindow(QWidget):
             return
 
         self.settings = dialog.result_settings()
-        self.settings.save()
         self._apply_settings()
+
+    def _persist_settings(self) -> None:
+        self.session.settings = self.settings
+        self.settings.last_session_dir = str(self.session.session_path)
+        self.settings.save()
 
     def _apply_settings(self) -> None:
         if self.state == AppState.PLAYING:
@@ -326,12 +345,9 @@ class MainWindow(QWidget):
 
         if not self.settings.remember_last_project:
             self.settings.last_session_dir = None
-            self.session.reset_session()
-        else:
-            self.session = SessionManager(self.settings)
 
-        if output_root_changed:
-            self.settings.save()
+        self.session = SessionManager(self.settings)
+        self._persist_settings()
 
         self._refresh_take_list()
         self._update_session_label()
@@ -450,6 +466,60 @@ class MainWindow(QWidget):
                     return
         elif takes:
             self.take_list.select_newest()
+        self._update_delete_selected_button()
+
+    def _update_delete_selected_button(self) -> None:
+        count = len(self.take_list.rejected_paths())
+        self.delete_selected_button.setEnabled(count > 0)
+        if count == 1:
+            self.delete_selected_button.setText("Delete Selected (1 take)")
+        elif count > 1:
+            self.delete_selected_button.setText(f"Delete Selected ({count} takes)")
+        else:
+            self.delete_selected_button.setText("Delete Selected")
+
+    def _delete_selected_takes(self) -> None:
+        if self.state == AppState.RECORDING:
+            return
+
+        paths = self.take_list.rejected_paths()
+        if not paths:
+            return
+
+        count = len(paths)
+        take_word = "Take" if count == 1 else "Takes"
+        answer = QMessageBox.question(
+            self,
+            "Delete takes",
+            f"Delete {count} Selected {take_word}?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        playing_path = self._playing_path
+        if playing_path is not None and playing_path in paths and self.player.is_playing:
+            self.player.stop()
+
+        errors: list[str] = []
+        for path in paths:
+            take = self._takes_by_path.get(str(path))
+            if take is None:
+                continue
+            try:
+                self.session.delete_take(take)
+            except Exception as exc:
+                errors.append(f"{take.name}: {exc}")
+
+        if playing_path in paths:
+            self._playing_path = None
+            self.take_list.set_playing_path(None)
+
+        if errors:
+            self._show_error("Could not delete some takes:\n" + "\n".join(errors))
+
+        self._update_session_label()
+        self._refresh_take_list()
 
     def _play_selected(self) -> None:
         path = self.take_list.selected_path()
@@ -509,7 +579,7 @@ class MainWindow(QWidget):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        if self.player.is_playing and self.take_list.selected_path() == path:
+        if self.player.is_playing and self._playing_path == path:
             self.player.stop()
 
         try:
@@ -518,8 +588,40 @@ class MainWindow(QWidget):
             self._show_error(f"Could not delete take: {exc}")
             return
 
+        if self._playing_path == path:
+            self._playing_path = None
+            self.take_list.set_playing_path(None)
+
         self._update_session_label()
         self._refresh_take_list()
+
+    def _rename_take_path(self, path: Path, new_name: str) -> None:
+        if self.state == AppState.RECORDING:
+            return
+        take = self._takes_by_path.get(str(path))
+        if take is None:
+            return
+
+        try:
+            renamed = self.session.rename_take(take, new_name)
+        except FileExistsError as exc:
+            self._show_error(str(exc))
+            self.take_list.update_take_path(path, path, take.name)
+            return
+        except Exception as exc:
+            self._show_error(f"Could not rename take: {exc}")
+            self.take_list.update_take_path(path, path, take.name)
+            return
+
+        self._takes_by_path.pop(str(path), None)
+        self._takes_by_path[str(renamed.path)] = renamed
+
+        if self._playing_path == path:
+            self._playing_path = renamed.path
+            self.take_list.set_playing_path(renamed.path)
+
+        self.take_list.update_take_path(path, renamed.path, renamed.name)
+        self._update_session_label()
 
     def _on_playback_started(self) -> None:
         self._reset_meter()
@@ -571,7 +673,6 @@ class MainWindow(QWidget):
         if self.player.is_playing:
             self.player.stop()
         self._stop_monitoring()
-        self.settings.last_session_dir = str(self.session.session_path)
-        self.settings.save()
+        self._persist_settings()
         self._open_save_folder_on_exit_if_needed()
         super().closeEvent(event)
